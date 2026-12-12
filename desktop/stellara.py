@@ -114,7 +114,7 @@ def _load(path):
     if path not in _photo_cache:
         _photo_cache.clear()
         im = Image.open(path).convert("RGB")
-        g = im.convert("L"); bp = sorted(g.resize((64, 64)).getdata())[int(64 * 64 * .35)]  # sky level
+        g = im.convert("L"); bp = sorted(g.resize((64, 64)).tobytes())[int(64 * 64 * .35)]  # sky level
         im = im.point(lambda v: max(0, min(255, int((v - bp - 4) * 255 / max(1, 255 - bp)))))
         small = g.resize((96, 96)); px = small.load(); sx = sy = sw = 0
         for y in range(96):
