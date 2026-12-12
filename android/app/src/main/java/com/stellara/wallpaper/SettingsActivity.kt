@@ -44,7 +44,7 @@ class SettingsActivity : Activity() {
             startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
                 ComponentName(this@SettingsActivity, GalaxyWallpaperService::class.java))) } })
         root.addView(TextView(this).apply { setTextColor(Color.GRAY); textSize = 12f; setPadding(0, 32, 0, 0)
-            text = "Backdrop imagery: NASA APOD, public-domain entries only. Works offline; refreshes on Wi-Fi." })
+            text = "Galaxy photos: NASA Image and Video Library (Hubble Heritage / STScI, NASA, ESA, JPL-Caltech). Works offline; adds new photos on Wi-Fi." })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 }

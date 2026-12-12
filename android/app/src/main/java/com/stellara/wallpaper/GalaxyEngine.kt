@@ -10,6 +10,8 @@ import kotlin.random.Random
 /** Kotlin port of desktop/stellara.py (see docs/ENGINE.md). Pure function of time. */
 class GalaxyEngine(private val ctx: Context) {
     private val palettes: JSONObject = JSONObject(ctx.assets.open("palettes.json").bufferedReader().readText())
+    val hasPhotos: Boolean by lazy { ctx.assets.list("photos").orEmpty().any { it.endsWith(".jpg") } }
+    fun tint(palette: String) = cols(palette)[0]
     val paletteNames: List<String> get() = palettes.keys().asSequence().toList().sorted()
 
     private fun cols(name: String): IntArray {
@@ -33,20 +35,6 @@ class GalaxyEngine(private val ctx: Context) {
         paint.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), Color.rgb(3, 4, 12), mix(Color.rgb(10, 8, 28), c[2], .25f), Shader.TileMode.CLAMP)
         cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint); paint.shader = null
 
-        // cached NASA public-domain image, chosen by 6h slot
-        val imgs = File(ctx.filesDir, "apod").listFiles { f -> f.extension == "jpg" }?.sortedBy { it.name }.orEmpty()
-        if (imgs.isNotEmpty()) {
-            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-            BitmapFactory.decodeFile(imgs[((t / 21600).toLong() % imgs.size).toInt()].path, opts)?.let { b ->
-                val s = max(w / b.width.toFloat(), h / b.height.toFloat())
-                val dw = b.width * s; val dh = b.height * s
-                paint.alpha = 80
-                paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(.35f) })
-                cv.drawBitmap(b, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), paint)
-                paint.alpha = 255; paint.colorFilter = null; b.recycle()
-            }
-        }
-
         // nebulae (radial gradients, additive)
         val rng = Random(seed)
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
@@ -64,7 +52,7 @@ class GalaxyEngine(private val ctx: Context) {
         // galaxies: one born every 4 h, drifting for 12 h (same schedule as desktop)
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
         val scale = hypot(w.toDouble(), h.toDouble()).toFloat() / 2203f
-        for (g in galaxies(t, seed)) drawGalaxy(cv, g, w, h, c, scale)
+        if (!hasPhotos) for (g in galaxies(t, seed)) drawGalaxy(cv, g, w, h, c, scale) // photos take the hero role
         paint.xfermode = null
 
         if (light) { // pastel daylight veil (screen blend), same as desktop

@@ -3,12 +3,15 @@
 A living galaxy for **Linux, Windows, macOS, Android and iPhone/iPad** that:
 
 * **never loops** — every frame is computed from the current time: the sky turns at the real sidereal rate, a spiral galaxy rotates once a month, nebulae drift on multi-week paths, and meteors/comets appear on a deterministic schedule. Offline for a day or for a year, it keeps moving forward ([engine spec](docs/ENGINE.md)).
-* **blends in real telescope imagery** when online — NASA APOD pictures, **public-domain entries only** (anything with a `copyright` field is skipped). They're cached, so they still show up offline.
-* **sips power** — still frames every 10 min on desktop (30 min on battery), 1 frame / 4 s on Android only while visible (60 s in battery saver), and on iOS nothing runs between updates.
+* **features real galaxy photos** — 10 Hubble/Spitzer images from the NASA Image and Video Library ship with the app (so it works offline from day one), and a few new ones are added whenever you're online. The featured galaxy changes every 90 minutes with an 8-minute cross-fade, and it **visibly spins** (one turn every 40 min), slowly zooms and drifts. Credits are in [photos/credits.json](photos/credits.json).
+* **adds a live sky around the photos** — drawn stars twinkle and turn with the sky, and meteors appear on a fixed schedule. If no photo is available, drawn galaxies take over.
+* **sips power** — desktop: a new frame every 20 s on AC power, every 5 min on battery, nothing while the screen is locked. Android: 1 fps while charging, 1 frame / 4 s on battery, 1 / 60 s in battery saver, and nothing while the wallpaper is hidden. iOS: nothing runs between Shortcut updates.
 * **15 palettes**: red, orange, yellow, green, blue, indigo, violet (ROYGBIV) plus pink, teal, gold, rose-gold, aurora, sunset, ice and natural. **Light, dark and auto** modes.
 * Works at **any resolution / aspect ratio** (phones, tablets, ultrawides, 8K).
 
-> **Why there's no live video feed:** almost no telescope publishes a royalty-free *live video* of moving stars, and streaming video all day would drain the battery. Stellara uses real public-domain telescope imagery plus a physically based simulation instead.
+> **Why there's no live video feed:** almost no telescope publishes a free-to-use *live video* of moving stars, and streaming video all day would drain the battery. Stellara animates real telescope photos plus a simulated sky instead.
+>
+> **Image rights:** NASA imagery is generally not copyrighted. Some Hubble images are co-credited to ESA, which licenses them under CC BY 4.0, so keep the credits file with the app. To re-download or change the bundled set, run `python3 tools_fetch_photos.py`.
 
 ## Desktop (Linux / Windows / macOS)
 ```bash
@@ -16,7 +19,7 @@ pip install pillow
 python3 desktop/stellara.py --palette pink --mode dark      # runs forever
 python3 desktop/stellara.py --once                           # single update
 ```
-Settings are saved in `~/.stellara/config.json` (`palette`, `mode`, `interval_min`, `battery_interval_min`, `nasa_api_key`). A free key from <https://api.nasa.gov> avoids the DEMO_KEY rate limit.
+Settings are saved in `~/.stellara/config.json` (`palette`, `mode`, `interval_sec`, `battery_interval_sec`).
 
 Start it automatically:
 * **Linux** (GNOME, KDE, XFCE, feh/swaybg): copy `desktop/autostart/stellara.desktop` to `~/.config/autostart/` (fix the path).
@@ -64,4 +67,4 @@ Xcode → Product → **Archive** → Organizer → **Distribute App** → *Ad H
 3. Android Studio → Build → Generate Signed Bundle → **AAB**, then upload it to a Play Console release (internal testing first).
 
 ## Credits
-Backdrop imagery: NASA Astronomy Picture of the Day, public-domain items only. Image credits are stored next to each cached file.
+Galaxy photos: NASA Image and Video Library (images.nasa.gov) — Hubble Heritage Team (STScI/AURA), NASA, ESA, JPL-Caltech; see photos/credits.json. Downloaded photos store their credit next to the file.

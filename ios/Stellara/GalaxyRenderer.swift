@@ -83,12 +83,6 @@ enum GalaxyRenderer {
             let sky = CGGradient(colorsSpace: cs, colors: [UIColor(red: 3/255, green: 4/255, blue: 12/255, alpha: 1).cgColor,
                                                            mix(UIColor(red: 10/255, green: 8/255, blue: 28/255, alpha: 1), c[2], 0.25).cgColor] as CFArray, locations: nil)!
             g.drawLinearGradient(sky, start: .zero, end: CGPoint(x: 0, y: h), options: [])
-            // cached public-domain NASA backdrop
-            if let img = Backdrop.current(t) {
-                let s = max(w / img.size.width, h / img.size.height)
-                let dw = img.size.width * s, dh = img.size.height * s
-                img.draw(in: CGRect(x: (w - dw) / 2, y: (h - dh) / 2, width: dw, height: dh), blendMode: .luminosity, alpha: 0.3)
-            }
             g.setBlendMode(.plusLighter)
             // nebulae
             var r = RNG(s: seed)
@@ -102,7 +96,7 @@ enum GalaxyRenderer {
                 g.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: rad, options: [])
             }
             // galaxies: one born every 4 h, drifting for 12 h (same schedule as desktop)
-            for gal in galaxies(t, seed) { drawGalaxy(g, gal, w, h, c, scale) }
+            if Photos.pool.isEmpty { for gal in galaxies(t, seed) { drawGalaxy(g, gal, w, h, c, scale) } }
             // stars rotating around the celestial pole
             let ang = 2 * .pi * t.truncatingRemainder(dividingBy: 86164.0905) / 86164.0905 * 0.25
             let px = w * 1.15, py = -h * 0.35, span = diag * 2.4
@@ -125,6 +119,8 @@ enum GalaxyRenderer {
                     g.setShadow(offset: .zero, blur: 0, color: nil)
                 }
             }
+            g.setBlendMode(.normal)
+            Photos.draw(g, t: t, w: w, h: h, tint: palette == "natural" ? nil : c[0], seed: seed)
             if light { // pastel daylight veil
                 g.setBlendMode(.screen)
                 let veil = CGGradient(colorsSpace: cs, colors: [mix(UIColor(white: 0.7, alpha: 1), c[1], 0.45).cgColor, mix(UIColor(white: 0.76, alpha: 1), c[0], 0.35).cgColor] as CFArray, locations: nil)!
@@ -134,28 +130,77 @@ enum GalaxyRenderer {
     }
 }
 
-/// Public-domain NASA APOD cache (entries without a `copyright` field only).
-enum Backdrop {
-    static var dir: URL { let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("apod")
+/// Real galaxy photos (bundled NASA images + ones downloaded when online), spinning and drifting.
+/// Same schedule as desktop/stellara.py: 90-min slots, 8-min cross-fade, one turn per 40 min.
+enum Photos {
+    static let slotLen = 90 * 60.0, xfade = 8 * 60.0, spinPeriod = 40 * 60.0
+    static var cacheDir: URL { let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("photos")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d }
-
-    static func current(_ t: Double) -> UIImage? {
-        let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "jpg" }.sorted { $0.path < $1.path }
-        guard !files.isEmpty else { return nil }
-        return UIImage(contentsOfFile: files[Int(t / 21600) % files.count].path)
+    static var pool: [URL] {
+        let fm = FileManager.default
+        let bundled = (Bundle.main.url(forResource: "photos", withExtension: nil)).flatMap { try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
+        let cached = (try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil)) ?? []
+        return bundled.filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+             + cached.filter { $0.pathExtension == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
-    static func refresh(apiKey: String = "DEMO_KEY") async {
-        guard let url = URL(string: "https://api.nasa.gov/planetary/apod?api_key=\(apiKey)&count=10"),
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return } // offline → keep cache
-        for it in items where it["copyright"] == nil && (it["media_type"] as? String) == "image" {
-            guard let date = it["date"] as? String, let s = (it["hdurl"] ?? it["url"]) as? String, let u = URL(string: s) else { continue }
-            let dest = dir.appendingPathComponent(date + ".jpg")
+    static func draw(_ g: CGContext, t: Double, w: CGFloat, h: CGFloat, tint: UIColor?, seed: UInt64) {
+        let p = pool; guard !p.isEmpty else { return }
+        let slot = Int64(floor(t / slotLen)), into = t - Double(slot) * slotLen
+        one(g, t, slot, into, w, h, tint, seed, p, 1)
+        if into > slotLen - xfade { one(g, t, slot + 1, into - slotLen, w, h, tint, seed, p, (into - (slotLen - xfade)) / xfade) }
+    }
+
+    static func one(_ g: CGContext, _ t: Double, _ slot: Int64, _ into: Double, _ w: CGFloat, _ h: CGFloat, _ tint: UIColor?, _ seed: UInt64, _ p: [URL], _ alpha: Double) {
+        let n = Int64(p.count), s = Int64(seed)
+        let order = (0..<p.count).sorted { GalaxyRenderer.hash01(slot / n, s, Int64($0)) < GalaxyRenderer.hash01(slot / n, s, Int64($1)) }
+        guard let img = UIImage(contentsOfFile: p[order[Int(((slot % n) + n) % n)]].path)?.cgImage else { return }
+        func hs(_ k: Int64) -> Double { GalaxyRenderer.hash01(slot, s, 900 + k) }
+        let m = min(w, h), prog = max(0, into) / slotLen
+        let target = m * (0.85 + 0.15 * hs(0)) * (1 + 0.15 * prog)
+        let spin = (hs(1) < 0.5 ? 1.0 : -1.0) * 2 * .pi * t.truncatingRemainder(dividingBy: spinPeriod) / spinPeriod
+        let cx = w * (0.38 + 0.24 * hs(2)) + (hs(3) - 0.5) * m * 0.15 * prog
+        let cy = h * (0.4 + 0.2 * hs(4)) + (hs(5) - 0.5) * m * 0.15 * prog
+        let cs = CGColorSpaceCreateDeviceRGB()
+        // deepen the sky behind the galaxy
+        let dark = CGGradient(colorsSpace: cs, colors: [UIColor.black.withAlphaComponent(0.75 * alpha).cgColor, UIColor.clear.cgColor] as CFArray, locations: nil)!
+        g.drawRadialGradient(dark, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: target * 0.55, options: [])
+        g.saveGState()
+        g.translateBy(x: cx, y: cy); g.rotate(by: spin)
+        let iw = CGFloat(img.width), ih = CGFloat(img.height), sc = target / max(iw, ih)
+        let rect = CGRect(x: -iw * sc / 2, y: -ih * sc / 2, width: iw * sc, height: ih * sc)
+        // soft round mask hides the rotating corners
+        let r = target * 0.47
+        let mask = CGGradient(colorsSpace: cs, colors: [UIColor.white.cgColor, UIColor.white.cgColor, UIColor.clear.cgColor] as CFArray, locations: [0, 0.7, 1])!
+        g.beginTransparencyLayer(auxiliaryInfo: nil)
+        g.setAlpha(alpha); g.setBlendMode(.screen)
+        g.draw(img, in: rect)
+        if let tint { g.setBlendMode(.color); g.setFillColor(tint.withAlphaComponent(0.45).cgColor); g.fill(rect) }
+        g.setBlendMode(.destinationIn)
+        g.drawRadialGradient(mask, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: r, options: [])
+        g.endTransparencyLayer()
+        g.restoreGState()
+    }
+
+    /// Online: add a few new galaxy photos from the NASA Image Library. Offline: no-op.
+    static func refresh() async {
+        let q = ["spiral galaxy hubble", "galaxy hubble heritage", "barred spiral galaxy", "interacting galaxies hubble"].randomElement()!
+        guard let u = URL(string: "https://images-api.nasa.gov/search?q=\(q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)!)&media_type=image&page=\(Int.random(in: 1...4))"),
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let items = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any]).flatMap({ $0["collection"] as? [String: Any] })?["items"] as? [[String: Any]] else { return }
+        var added = 0
+        for it in items.shuffled() where added < 3 {
+            guard let m = (it["data"] as? [[String: Any]])?.first, let id = m["nasa_id"] as? String,
+                  (m["title"] as? String ?? "").contains("alax") else { continue }
+            let dest = cacheDir.appendingPathComponent(id + ".jpg")
             if FileManager.default.fileExists(atPath: dest.path) { continue }
-            if let (d, _) = try? await URLSession.shared.data(from: u) { try? d.write(to: dest) }
+            guard let au = URL(string: "https://images-api.nasa.gov/asset/" + (id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)),
+                  let (ad, _) = try? await URLSession.shared.data(from: au),
+                  let hrefs = (((try? JSONSerialization.jsonObject(with: ad)) as? [String: Any])?["collection"] as? [String: Any])?["items"] as? [[String: Any]],
+                  let large = hrefs.compactMap({ $0["href"] as? String }).first(where: { $0.hasSuffix("~large.jpg") }),
+                  let lu = URL(string: large.replacingOccurrences(of: "http://", with: "https://")),
+                  let (img, _) = try? await URLSession.shared.data(from: lu) else { continue }
+            try? img.write(to: dest); added += 1
         }
-        let all = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path }
-        all.dropLast(12).forEach { try? FileManager.default.removeItem(at: $0) }
     }
 }

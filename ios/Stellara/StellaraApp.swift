@@ -48,11 +48,11 @@ struct ContentView: View {
                     The sky keeps moving forever — even offline — because each frame is computed from the current time.
                     """).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text("Backdrops: NASA APOD public-domain images only.").font(.caption2).foregroundStyle(.secondary)
+                Text("Galaxy photos: NASA Image and Video Library (images.nasa.gov). Credits in photos/credits.json.").font(.caption2).foregroundStyle(.secondary)
             }.padding()
         }
         .background(Color.black).preferredColorScheme(.dark)
-        .task { await Backdrop.refresh(); redraw() }
+        .task { await Photos.refresh(); redraw() }
         .onChange(of: palette) { redraw() }.onChange(of: mode) { redraw() }
     }
 
@@ -77,7 +77,7 @@ struct GenerateWallpaperIntent: AppIntent {
     @Parameter(title: "Palette", default: nil) var palette: String?
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-        await Backdrop.refresh() // no-op when offline
+        await Photos.refresh() // no-op when offline
         let size = await Settings.screenSize
         let img = GalaxyRenderer.render(time: Date().timeIntervalSince1970, size: size, palette: palette ?? Settings.palette, light: Settings.isLight())
         return .result(value: IntentFile(data: img.pngData()!, filename: "stellara.png", type: .png))

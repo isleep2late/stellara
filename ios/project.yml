@@ -4,7 +4,11 @@ targets:
   Stellara:
     type: application
     platform: iOS
-    sources: [Stellara]
+    sources:
+      - Stellara
+      - path: ../photos
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.stellara.wallpaper

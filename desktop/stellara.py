@@ -7,16 +7,15 @@ Usage:
   python3 stellara.py --render out.png --width 3840 --height 2160 --palette pink --mode dark
 Requires: Python 3.8+, Pillow (pip install pillow). Nothing else.
 """
-import argparse, json, math, os, platform, random, subprocess, sys, time, urllib.request, ctypes
+import argparse, io, json, urllib.parse, math, os, platform, random, subprocess, sys, time, urllib.request, ctypes
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter, ImageChops, ImageEnhance
+from PIL import Image, ImageDraw, ImageFilter, ImageChops, ImageEnhance, ImageOps
 
 HERE = Path(__file__).resolve().parent
 PALETTES = json.loads((HERE.parent / "palettes.json").read_text()) if (HERE.parent / "palettes.json").exists() \
     else json.loads((HERE / "palettes.json").read_text())
 CACHE = Path(os.environ.get("STELLARA_HOME", Path.home() / ".stellara"))
 SIDEREAL = 86164.0905
-APOD = "https://api.nasa.gov/planetary/apod?api_key={key}&count=10&thumbs=false"
 
 
 def hexrgb(h):
@@ -37,43 +36,117 @@ def hash01(*xs):
 
 
 # ---------------------------------------------------------------- online layer
-def refresh_cache(api_key="DEMO_KEY", keep=12):
-    """Download public-domain NASA images (entries without a copyright field)."""
-    d = CACHE / "apod"; d.mkdir(parents=True, exist_ok=True)
+BUNDLED = HERE.parent / "photos"
+QUERIES = ["spiral galaxy hubble", "galaxy hubble heritage", "barred spiral galaxy", "interacting galaxies hubble", "elliptical galaxy hubble"]
+
+
+def refresh_cache(api_key=None, keep=24):
+    """When online, add a few new galaxy photos from the NASA Image Library (images.nasa.gov).
+    Returns False when offline – the bundled + already-cached photos keep being used."""
+    d = CACHE / "photos"; d.mkdir(parents=True, exist_ok=True)
     try:
-        with urllib.request.urlopen(APOD.format(key=api_key), timeout=15) as r:
-            items = json.load(r)
+        q = urllib.parse.quote(random.choice(QUERIES))
+        with urllib.request.urlopen(f"https://images-api.nasa.gov/search?q={q}&media_type=image&page={random.randint(1, 4)}", timeout=20) as r:
+            items = json.load(r)["collection"]["items"]
     except Exception:
-        return False  # offline: keep using what we have
+        return False
+    random.shuffle(items); added = 0
     for it in items:
-        if it.get("media_type") != "image" or "copyright" in it:
-            continue  # only US-government public domain imagery
-        url = it.get("hdurl") or it.get("url"); name = d / (it["date"] + ".jpg")
-        if name.exists() or not url:
+        m = it["data"][0]; nid = m["nasa_id"]; dest = d / f"{nid}.jpg"
+        if added >= 3 or dest.exists() or (BUNDLED / f"{nid}.jpg").exists():
+            continue
+        if "galax" not in m.get("title", "").lower():
             continue
         try:
-            urllib.request.urlretrieve(url, name)
-            (d / (it["date"] + ".json")).write_text(json.dumps({"title": it.get("title"), "url": url}))
+            with urllib.request.urlopen(f"https://images-api.nasa.gov/asset/{urllib.parse.quote(nid)}", timeout=20) as r:
+                hrefs = [x["href"] for x in json.load(r)["collection"]["items"]]
+            url = next(h for suf in ("~orig.jpg", "~large.jpg") for h in hrefs if h.endswith(suf)).replace("http://", "https://")
+            with urllib.request.urlopen(url, timeout=60) as r:
+                im = Image.open(io.BytesIO(r.read())).convert("RGB")
+            if min(im.size) < 1400:  # keep only photos sharp enough for big screens
+                continue
+            im.thumbnail((2048, 2048), Image.LANCZOS); im.save(dest, quality=86)
+            dest.with_suffix(".json").write_text(json.dumps({"title": m.get("title"), "credit": m.get("secondary_creator") or "NASA",
+                                                             "source": f"https://images.nasa.gov/details/{nid}"}))
+            added += 1
         except Exception:
-            pass
-    imgs = sorted(d.glob("*.jpg"))
-    for old in imgs[:-keep]:
+            continue
+    for old in sorted(d.glob("*.jpg"), key=lambda f: f.stat().st_mtime)[:-keep]:
         old.unlink(missing_ok=True); old.with_suffix(".json").unlink(missing_ok=True)
     return True
 
 
-def backdrop(t, w, h):
-    imgs = sorted((CACHE / "apod").glob("*.jpg"))
-    if not imgs:
+PHOTO_SLOT = 90 * 60      # each real galaxy is featured for 90 min
+PHOTO_XFADE = 8 * 60      # cross-fade into the next one over the last 8 min
+PHOTO_SPIN = 40 * 60     # one full turn every 40 min ≈ 3° per 20 s update – clearly visible
+_photo_cache = {}
+
+
+def photo_pool():
+    return sorted(BUNDLED.glob("*.jpg")) + sorted((CACHE / "photos").glob("*.jpg"))
+
+
+def _load(path):
+    """Load a photo, set a true-black background (levels), and find the galaxy's bright centre."""
+    if path not in _photo_cache:
+        _photo_cache.clear()
+        im = Image.open(path).convert("RGB")
+        g = im.convert("L"); bp = sorted(g.resize((64, 64)).getdata())[int(64 * 64 * .35)]  # sky level
+        im = im.point(lambda v: max(0, min(255, int((v - bp - 4) * 255 / max(1, 255 - bp)))))
+        small = g.resize((96, 96)); px = small.load(); sx = sy = sw = 0
+        for y in range(96):
+            for x in range(96):
+                wgt = px[x, y] ** 3; sx += x * wgt; sy += y * wgt; sw += wgt
+        _photo_cache[path] = (im, (sx / sw / 96, sy / sw / 96) if sw else (.5, .5))
+    return _photo_cache[path]
+
+
+def _slot_photo(slot, pool, seed):
+    order = sorted(range(len(pool)), key=lambda i: hash01(slot // len(pool), seed, i))  # shuffled, no repeats within a cycle
+    return pool[order[slot % len(pool)]]
+
+
+def photo_layer(t, w, h, cols, palette, seed):
+    """Real galaxy photo, slowly spinning, zooming and drifting, palette-graded, soft-edged.
+    Returns (photo RGB, mask L) or None."""
+    pool = photo_pool()
+    if not pool:
         return None
-    try:
-        im = Image.open(imgs[int(t // 21600) % len(imgs)]).convert("RGB")
-    except Exception:
-        return None
-    s = max(w / im.width, h / im.height)
-    im = im.resize((int(im.width * s) + 1, int(im.height * s) + 1), Image.BILINEAR)
-    l, tp = (im.width - w) // 2, (im.height - h) // 2
-    return im.crop((l, tp, l + w, tp + h))
+    slot = int(t // PHOTO_SLOT); into = t - slot * PHOTO_SLOT
+    ph, mk = _one_photo(t, slot, into, w, h, cols, palette, seed, pool)
+    if into > PHOTO_SLOT - PHOTO_XFADE and len(pool) > 1:
+        f = (into - (PHOTO_SLOT - PHOTO_XFADE)) / PHOTO_XFADE
+        p2, m2 = _one_photo(t, slot + 1, into - PHOTO_SLOT, w, h, cols, palette, seed, pool)
+        ph, mk = Image.blend(ph, p2, f), ImageChops.lighter(mk.point(lambda v: int(v * (1 - f))), m2.point(lambda v: int(v * f)))
+    return ph, mk
+
+
+def _one_photo(t, slot, into, w, h, cols, palette, seed, pool):
+    src, (fx, fy) = _load(_slot_photo(slot, pool, seed))
+    hs = lambda k: hash01(slot, seed, 900 + k)
+    m = min(w, h); prog = max(0.0, into) / PHOTO_SLOT
+    zoom = 1.0 + .15 * prog
+    spin = (1 if hs(1) < .5 else -1) * 360 * t / PHOTO_SPIN
+    # whole photo, recentred on the galaxy, fitted so its long side ≈ 85–100 % of the short screen side
+    side = max(src.size); sq = Image.new("RGB", (side, side))
+    sq.paste(src, (int(side / 2 - fx * src.width), int(side / 2 - fy * src.height)))
+    size = int(m * (.85 + .15 * hs(0)) * zoom)
+    sq = sq.resize((size, size), Image.LANCZOS).rotate(spin, Image.BICUBIC)
+    if palette != "natural":  # keep real colour structure, lean toward the palette hue
+        grey = sq.convert("L").convert("RGB")
+        col = ImageChops.multiply(grey, Image.new("RGB", sq.size, mix(cols[0], (255, 255, 255), .3)))
+        sq = Image.blend(sq, ImageChops.screen(col, ImageChops.multiply(col, col)), .5)
+    # soft round mask (hides rotating corners); derived from the galaxy's own light so its shape shows through
+    lum = sq.convert("L").point(lambda v: min(255, v * 3)).filter(ImageFilter.GaussianBlur(size * .015))
+    circ = Image.new("L", (size, size)); ImageDraw.Draw(circ).ellipse((size * .06, size * .06, size * .94, size * .94), fill=255)
+    circ = circ.filter(ImageFilter.GaussianBlur(size * .06))
+    mask = ImageChops.multiply(ImageChops.lighter(lum, circ.point(lambda v: v // 3)), circ)
+    cx = w * (.38 + .24 * hs(2)) + (hs(3) - .5) * m * .15 * prog
+    cy = h * (.4 + .2 * hs(4)) + (hs(5) - .5) * m * .15 * prog
+    pos = (int(cx - size / 2), int(cy - size / 2))
+    out = Image.new("RGB", (w, h)); out.paste(sq, pos, ImageChops.multiply(circ, lum.point(lambda v: min(255, v * 4))))
+    full = Image.new("L", (w, h)); full.paste(mask, pos)
+    return out, full
 
 
 GAL_EPOCH, GAL_LIFE = 4 * 3600, 3  # galaxy spawn period (s), lifetime in epochs
@@ -158,14 +231,6 @@ def _render_dark(t, w, h, palette, seed, use_backdrop):
     grad = Image.linear_gradient("L").resize((w, h))
     img = Image.composite(Image.new("RGB", (w, h), bot), Image.new("RGB", (w, h), top), grad)
 
-    # 2. real telescope backdrop (cached; works offline)
-    if use_backdrop:
-        bd = backdrop(t, w, h)
-        if bd is not None:
-            g = ImageEnhance.Color(bd).enhance(.35)
-            tinted = ImageChops.multiply(g, Image.new("RGB", (w, h), mix(cols[1], (255, 255, 255), .4)))
-            img = Image.blend(img, tinted if dark else ImageChops.screen(img, tinted), .32 if dark else .18)
-
     # 3. nebulae – painted small, upscaled (cheap, smooth)
     sw, sh = max(8, w // 10), max(8, h // 10)
     neb = Image.new("RGB", (sw, sh)); nd = ImageDraw.Draw(neb)
@@ -181,8 +246,14 @@ def _render_dark(t, w, h, palette, seed, use_backdrop):
     img = ImageChops.add(img, neb) if dark else ImageChops.multiply(img, ImageChops.invert(ImageChops.multiply(neb, Image.new("RGB", (w, h), (90, 90, 90)))))
 
     # 4. galaxies – a new one is "born" every 4 h, drifts across the sky for 12 h, then fades out
+    photo = photo_layer(t, w, h, cols, palette, seed) if use_backdrop else None
+    if photo is not None:
+        photo, pmask = photo
+        dim = pmask.point(lambda v: 255 - int(v * .75))          # deepen the sky behind the galaxy for contrast
+        img = ImageChops.multiply(img, Image.merge("RGB", [dim] * 3))
+        img = ImageChops.add(img, photo)
     gal = Image.new("RGB", (w, h))
-    for g in galaxies(t, seed):
+    for g in ([] if photo is not None else galaxies(t, seed)):  # drawn galaxies only when no photo is available
         draw_galaxy(gal, g, w, h, cols, scale)
     glow = gal.resize((max(1, w // 4), max(1, h // 4)), Image.BILINEAR).filter(ImageFilter.GaussianBlur(4 * scale)).resize((w, h), Image.BILINEAR)
     img = ImageChops.add(img, ImageChops.add(gal, glow))
@@ -222,6 +293,9 @@ def _render_dark(t, w, h, palette, seed, use_backdrop):
         bd2.ellipse((x - r * 3, y - r * 3, x + r * 3, y + r * 3), fill=col)
     glowl = glowl.filter(ImageFilter.GaussianBlur(2.5 * scale))
     stars = ImageChops.add(sl, glowl)
+    if photo is not None:  # keep drawn stars off the real galaxy
+        keep = pmask.point(lambda v: 255 - min(255, int(v * 1.6)))
+        stars = ImageChops.multiply(stars, Image.merge("RGB", [keep] * 3))
     img = ImageChops.add(img, stars) if dark else ImageChops.subtract(img, ImageChops.invert(ImageChops.invert(stars)))
 
     # 6. deterministic events (meteors / comets)
@@ -282,6 +356,17 @@ def set_wallpaper(path):
         subprocess.run(["feh", "--bg-fill", p], stderr=subprocess.DEVNULL) or subprocess.run(["swaybg", "-i", p])
 
 
+def screen_locked():
+    """True while the screensaver/lock screen is up (Linux Cinnamon/GNOME/MATE, macOS)."""
+    for cmd in (["cinnamon-screensaver-command", "-q"], ["gnome-screensaver-command", "-q"], ["mate-screensaver-command", "-q"]):
+        try:
+            if "is active" in subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout:
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def on_battery():
     try:
         if sys.platform.startswith("linux"):
@@ -301,7 +386,7 @@ def on_battery():
 
 def load_cfg():
     f = CACHE / "config.json"
-    d = {"palette": "natural", "mode": "dark", "interval_min": 10, "battery_interval_min": 30, "nasa_api_key": "DEMO_KEY", "seed": 7}
+    d = {"palette": "natural", "mode": "dark", "interval_sec": 20, "battery_interval_sec": 300, "seed": 7}
     if f.exists():
         d.update(json.loads(f.read_text()))
     return d
@@ -322,7 +407,7 @@ def main():
     while True:
         now = a.time or time.time()
         if not a.no_net and now - last_net > 6 * 3600:
-            if refresh_cache(cfg["nasa_api_key"]):
+            if refresh_cache():
                 last_net = now
         w, h = (a.width, a.height) if a.width else screen_size()
         mode = cfg["mode"]
@@ -336,7 +421,9 @@ def main():
         set_wallpaper(out)
         if a.once:
             return
-        time.sleep(60 * (cfg["battery_interval_min"] if on_battery() else cfg["interval_min"]))
+        while screen_locked():  # nobody is looking: do no work at all
+            time.sleep(30)
+        time.sleep(cfg["battery_interval_sec"] if on_battery() else cfg["interval_sec"])
 
 
 if __name__ == "__main__":

@@ -3,27 +3,32 @@ package com.stellara.wallpaper
 import android.app.job.*
 import android.content.ComponentName
 import android.content.Context
-import org.json.JSONArray
 import java.io.File
 import java.net.URL
 import kotlin.concurrent.thread
 
-/** Fetches public-domain NASA APOD imagery every ~12 h, only on unmetered network + idle/charging. */
+/** Fetches new NASA galaxy photos every ~12 h, only on unmetered network + idle/charging. */
 class RefreshJob : JobService() {
     override fun onStartJob(p: JobParameters): Boolean {
         thread {
             try {
-                val dir = File(filesDir, "apod").apply { mkdirs() }
-                val key = getSharedPreferences("stellara", MODE_PRIVATE).getString("nasa_key", "DEMO_KEY")
-                val arr = JSONArray(URL("https://api.nasa.gov/planetary/apod?api_key=$key&count=10").readText())
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    if (o.optString("media_type") != "image" || o.has("copyright")) continue // public domain only
-                    val f = File(dir, o.getString("date") + ".jpg")
-                    if (!f.exists()) f.writeBytes(URL(o.optString("hdurl", o.getString("url"))).readBytes())
+                // new galaxy photos from the NASA Image Library (images.nasa.gov); offline → keep what we have
+                val dir = File(filesDir, "photos").apply { mkdirs() }
+                val q = java.net.URLEncoder.encode(listOf("spiral galaxy hubble", "galaxy hubble heritage", "barred spiral galaxy", "interacting galaxies hubble").random(), "UTF-8")
+                val items = org.json.JSONObject(URL("https://images-api.nasa.gov/search?q=$q&media_type=image&page=${(1..4).random()}").readText())
+                    .getJSONObject("collection").getJSONArray("items")
+                var added = 0
+                for (i in (0 until items.length()).shuffled()) {
+                    if (added >= 3) break
+                    val m = items.getJSONObject(i).getJSONArray("data").getJSONObject(0); val id = m.getString("nasa_id")
+                    val f = File(dir, "$id.jpg"); if (f.exists() || !m.optString("title").contains("alax")) continue
+                    val hrefs = org.json.JSONObject(URL("https://images-api.nasa.gov/asset/" + java.net.URLEncoder.encode(id, "UTF-8")).readText())
+                        .getJSONObject("collection").getJSONArray("items").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("href") } }
+                    val url = hrefs.firstOrNull { it.endsWith("~large.jpg") } ?: continue
+                    f.writeBytes(URL(url.replace("http://", "https://")).readBytes()); added++
                 }
-                dir.listFiles()!!.sortedBy { it.name }.dropLast(12).forEach { it.delete() }
-            } catch (_: Exception) { /* offline – keep cache */ }
+                dir.listFiles()!!.sortedBy { it.lastModified() }.dropLast(24).forEach { it.delete() }
+            } catch (_: Exception) { }
             jobFinished(p, false)
         }
         return true

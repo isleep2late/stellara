@@ -22,6 +22,7 @@ class GalaxyWallpaperService : WallpaperService() {
     inner class GEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
         private val handler = Handler(Looper.getMainLooper())
         private val galaxy = GalaxyEngine(this@GalaxyWallpaperService)
+        private val photos = PhotoLayer(this@GalaxyWallpaperService)
         private val prefs = getSharedPreferences("stellara", Context.MODE_PRIVATE)
         private var cache: Bitmap? = null; private var cacheT = 0.0
         private var w = 0; private var h = 0; private var visible = false
@@ -48,10 +49,16 @@ class GalaxyWallpaperService : WallpaperService() {
                 cache?.recycle(); cache = galaxy.renderStatic(t, w, h, palette, isLight()); cacheT = t
             }
             val holder = surfaceHolder
-            val cv = try { holder.lockCanvas() } catch (e: Exception) { null } ?: return
-            try { cv.drawBitmap(cache!!, 0f, 0f, null); galaxy.drawStars(cv, t, w, h, palette) } finally { holder.unlockCanvasAndPost(cv) }
+            // GPU canvas where available: rotating the photo is then a cheap matrix transform
+            val cv = try { if (android.os.Build.VERSION.SDK_INT >= 26) holder.lockHardwareCanvas() else holder.lockCanvas() } catch (e: Exception) { null } ?: return
+            try {
+                cv.drawBitmap(cache!!, 0f, 0f, null); galaxy.drawStars(cv, t, w, h, palette)
+                photos.draw(cv, t, w, h, palette, galaxy.tint(palette))
+            } finally { holder.unlockCanvasAndPost(cv) }
             val saver = (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode
-            handler.postDelayed(tick, if (saver) 60_000 else 4_000)
+            val charging = (getSystemService(BATTERY_SERVICE) as android.os.BatteryManager).isCharging
+            // charging: 1 fps (smooth visible spin) · on battery: every 4 s · battery saver: every 60 s
+            handler.postDelayed(tick, if (saver) 60_000 else if (charging) 1_000 else 4_000)
         }
     }
 }

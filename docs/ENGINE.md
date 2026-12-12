@@ -21,15 +21,17 @@ the same everywhere and **never loops**: the frame is a pure function of
 * **Nebula clouds** – a few soft gaussian blobs whose centres follow slow
   Lissajous paths (periods of days–weeks, incommensurate ⇒ no repeat).
 
-## Online refresh (real telescope imagery)
-When the network is available (and on unmetered/charging where the OS allows)
-the app fetches NASA APOD (`api.nasa.gov/planetary/apod`, `count=10`) and keeps
-**only entries with no `copyright` field and `media_type == "image"`** – these
-are US-Government public-domain works. Up to 12 images are cached on disk.
-The current backdrop is chosen by `floor(t / 6h) % cached_count` and blended
-at 25–40 % under the procedural layer, colour-graded to the palette.
-Offline, the cache keeps being used; with an empty cache the procedural layer
-alone is drawn.
+## Real galaxy photos
+Bundled: `photos/*.jpg` (NASA Image Library, ≥1400 px; credits in `photos/credits.json`).
+Online: a few more galaxy photos are added from `images-api.nasa.gov`, keeping up to 24.
+* Slot `s = floor(t / 5400)` (90 min). Each cycle through the pool is shuffled with
+  `hash(s // n, seed, i)`, so no photo repeats within a cycle. The last 8 min cross-fade.
+* Per slot `hash(s, seed, 900+k)` gives: size 85–100 % of the short screen side, spin
+  direction, position, drift direction. Spin is one turn per 40 min (`360·t/2400` degrees),
+  zoom goes 1.0 → 1.15 over the slot, and the photo drifts 15 % of the screen.
+* Levels pull the sky to true black, the photo is tinted toward the palette (natural = untinted),
+  and a soft round mask hides the rotating corners. The sky behind it is darkened, and drawn stars are
+  kept off the galaxy.
 
 ## Palette
 `palette.json` lists hue colours. A palette biases: star colour (60 % of stars
@@ -38,10 +40,10 @@ final 12 % tint pass. Light mode = pastel twilight sky (bright gradient,
 darker stars); dark mode = deep space.
 
 ## Energy rules
-* Desktop: render one still frame every 10 min (configurable) and hand it to
-  the OS wallpaper API. CPU is busy ~1 s per update; idle otherwise.
+* Desktop: one frame every 20 s on AC, 5 min on battery, none while locked
+  (~0.6–3 s of one CPU core per frame depending on resolution).
 * Android: `WallpaperService`; static layers cached in a bitmap, only stars
-  re-drawn, at 0.5 fps max, **zero frames when not visible**, paused in
+  re-drawn; 1 fps charging / 0.25 fps battery, **zero frames when not visible**, paused in
   battery-saver mode.
 * iOS: Apple forbids third-party live wallpapers. The app renders still frames
   via an App Intent; a Shortcuts *personal automation* runs it every few hours
