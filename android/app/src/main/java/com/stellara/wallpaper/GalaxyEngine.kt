@@ -61,25 +61,11 @@ class GalaxyEngine(private val ctx: Context) {
         }
         paint.shader = null
 
-        // spiral galaxy, one revolution / 30 days
-        val g = Random(seed * 31)
-        val gx = w / 2f * (0.6f + .8f * g.nextFloat()); val gy = h / 2f * (0.5f + .8f * g.nextFloat())
-        val R = min(w, h) * .42f; val arms = 2 + g.nextInt(3); val tilt = .45f + .3f * g.nextFloat()
-        val rot = 2 * PI * t / (30 * 86400); val ta = g.nextDouble() * PI
-        val ca = cos(ta).toFloat(); val sa = sin(ta).toFloat()
+        // galaxies: one born every 4 h, drifting for 12 h (same schedule as desktop)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
         val scale = hypot(w.toDouble(), h.toDouble()).toFloat() / 2203f
-        repeat((9000 * min(1.6f, scale)).toInt()) { k ->
-            val a = g.nextInt(arms); val rr = g.nextDouble().pow(1.6)
-            val th = rr * 4.2 + a * 2 * PI / arms + rot + gauss(g) * (.28 * (1 - rr) + .08)
-            val x = (cos(th) * rr * R).toFloat(); val y = (sin(th) * rr * R * tilt).toFloat()
-            val b = ((1 - rr) * .9 + .25).toFloat() * .55f
-            paint.color = mix(Color.rgb(255, 240, 220), c[k % 3], min(1f, rr.toFloat() * 1.4f))
-            paint.alpha = (255 * min(1f, b)).toInt()
-            cv.drawCircle(gx + x * ca - y * sa, gy + x * sa + y * ca, if (rr > .2) 1.4f * scale else 2.6f * scale, paint)
-        }
-        paint.alpha = 255
-        paint.shader = RadialGradient(gx, gy, R * .25f, Color.rgb(255, 236, 210), Color.BLACK, Shader.TileMode.CLAMP)
-        cv.drawCircle(gx, gy, R * .25f, paint); paint.shader = null; paint.xfermode = null
+        for (g in galaxies(t, seed)) drawGalaxy(cv, g, w, h, c, scale)
+        paint.xfermode = null
 
         if (light) { // pastel daylight veil (screen blend), same as desktop
             paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
@@ -87,6 +73,50 @@ class GalaxyEngine(private val ctx: Context) {
             cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint); paint.shader = null; paint.xfermode = null
         }
         return bmp
+    }
+
+    data class Gal(val seed: Long, val x: Double, val y: Double, val size: Double, val kind: Int, val arms: Int, val tilt: Double,
+                   val angle: Double, val wind: Double, val hue: Int, val spin: Double, val fade: Double)
+
+    private val kinds = intArrayOf(0, 0, 1, 2, 3, 0) // 0 spiral, 1 barred, 2 elliptical, 3 edge-on
+
+    fun galaxies(t: Double, seed: Int): List<Gal> {
+        val ep = 4 * 3600.0; val e0 = floor(t / ep).toLong(); val out = ArrayList<Gal>()
+        for (e in e0 - 2..e0) {
+            fun h(k: Long) = hash01(e, seed.toLong(), k)
+            if (h(0) < .25) continue
+            val age = (t - e * ep) / (ep * 3); val fade = minOf(1.0, age * 6, (1 - age) * 6)
+            val ang = h(3) * 2 * PI; val drift = .06 + .1 * h(4)
+            out += Gal((h(5) * 2147483648.0).toLong(), .15 + .7 * h(1) + cos(ang) * drift * (age - .5), .2 + .6 * h(2) + sin(ang) * drift * (age - .5),
+                .12 + .33 * h(6).pow(1.5), kinds[(h(7) * 6).toInt()], 2 + (h(8) * 3).toInt(), .3 + .65 * h(9), h(10) * PI, 3 + 2.5 * h(11),
+                (h(12) * 3).toInt(), (if (h(13) < .5) 1 else -1) * 2 * PI * t / ((20 + 30 * h(14)) * 86400), fade)
+        }
+        return out.sortedBy { it.size }
+    }
+
+    private fun drawGalaxy(cv: Canvas, g: Gal, w: Int, h: Int, c: IntArray, scale: Float) {
+        val r = Random(g.seed); val R = min(w, h) * g.size / 2; val cx = g.x * w; val cy = g.y * h
+        val tilt = if (g.kind == 3) .12 else g.tilt; val ca = cos(g.angle); val sa = sin(g.angle)
+        val core = Color.rgb(255, 238, 215); val arm = mix(c[g.hue], Color.WHITE, .25f); val blue = mix(c[(g.hue + 1) % 3], Color.rgb(190, 215, 255), .4f)
+        val n = (R * R * .5).toInt() + 1500; val px = max(1f, scale)
+        for (k in 0 until n) {
+            var rr: Double; var th: Double; val col: Int
+            if (g.kind == 2) { rr = abs(gauss(r) * .38); th = r.nextDouble() * 2 * PI; col = mix(core, arm, min(1f, rr.toFloat())) }
+            else if (r.nextDouble() < .22) { rr = abs(gauss(r) * .1); th = r.nextDouble() * 2 * PI + g.spin; col = core }
+            else {
+                rr = r.nextDouble().pow(.9); val a = r.nextInt(g.arms)
+                th = (if (g.kind != 1) ln(rr + .05) * g.wind * .45 else rr * g.wind) + a * 2 * PI / g.arms + gauss(r) * (.22 + .15 * rr)
+                if (g.kind == 1 && rr < .3) { th = a * PI + gauss(r) * (.3 - rr * .6); rr *= .9 + .2 * r.nextDouble() }
+                th += g.spin; col = if (r.nextDouble() < .35) blue else mix(core, arm, min(1f, rr.toFloat() * 1.6f))
+            }
+            val x = cos(th) * rr * R; val y = sin(th) * rr * R * tilt
+            paint.color = col; paint.alpha = (255 * g.fade * (.18 + .55 * exp(-rr * 3)) * (.5 + r.nextDouble())).toInt().coerceIn(0, 255)
+            val X = (cx + x * ca - y * sa).toFloat(); val Y = (cy + x * sa + y * ca).toFloat()
+            cv.drawRect(X, Y, X + px, Y + px, paint)
+        }
+        val cr = (R * (if (g.kind == 2) .25 else .14)).toFloat()
+        paint.alpha = 255; paint.shader = RadialGradient(cx.toFloat(), cy.toFloat(), cr, mix(Color.BLACK, core, g.fade.toFloat()), Color.BLACK, Shader.TileMode.CLAMP)
+        cv.drawCircle(cx.toFloat(), cy.toFloat(), cr, paint); paint.shader = null
     }
 
     /** Fast layer: stars + meteors, drawn on top of the cached static bitmap. */

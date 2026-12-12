@@ -76,6 +76,64 @@ def backdrop(t, w, h):
     return im.crop((l, tp, l + w, tp + h))
 
 
+GAL_EPOCH, GAL_LIFE = 4 * 3600, 3  # galaxy spawn period (s), lifetime in epochs
+GAL_TYPES = ("spiral", "spiral", "barred", "elliptical", "edge-on", "spiral")
+
+
+def galaxies(t, seed):
+    """Deterministic list of galaxies visible at time t (position, size, shape, fade)."""
+    out, e0 = [], int(t // GAL_EPOCH)
+    for e in range(e0 - GAL_LIFE + 1, e0 + 1):
+        h0 = lambda k: hash01(e, seed, k)
+        if h0(0) < .25:
+            continue  # some epochs have no galaxy → the count varies (0–3 on screen)
+        age = (t - e * GAL_EPOCH) / (GAL_EPOCH * GAL_LIFE)  # 0..1
+        fade = min(1, age * 6, (1 - age) * 6)
+        sx, sy = .15 + .7 * h0(1), .2 + .6 * h0(2)
+        ang = h0(3) * 2 * math.pi; drift = .06 + .1 * h0(4)  # fraction of screen per lifetime
+        out.append(dict(seed=int(h0(5) * 2**31), x=sx + math.cos(ang) * drift * (age - .5), y=sy + math.sin(ang) * drift * (age - .5),
+                        size=.12 + .33 * h0(6) ** 1.5, kind=GAL_TYPES[int(h0(7) * len(GAL_TYPES))], arms=2 + int(h0(8) * 3),
+                        tilt=.3 + .65 * h0(9), angle=h0(10) * math.pi, wind=3 + 2.5 * h0(11), hue=int(h0(12) * 3),
+                        spin=(1 if h0(13) < .5 else -1) * 2 * math.pi * t / ((20 + 30 * h0(14)) * 86400), fade=fade))
+    return sorted(out, key=lambda g: g["size"])  # small (far) galaxies drawn first
+
+
+def draw_galaxy(layer, g, w, h, cols, scale):
+    """Full-resolution particle galaxy – no upscaling, so it stays crisp."""
+    px = layer.load(); r = random.Random(g["seed"])
+    R = min(w, h) * g["size"] / 2; cx, cy = g["x"] * w, g["y"] * h
+    kind = g["kind"]; tilt = .12 if kind == "edge-on" else g["tilt"]
+    ca, sa = math.cos(g["angle"]), math.sin(g["angle"])
+    core_c = (255, 238, 215); arm_c = mix(cols[g["hue"]], (255, 255, 255), .25); blue = mix(cols[(g["hue"] + 1) % 3], (190, 215, 255), .4)
+    n = int(R * R * .9) + 2000
+    for k in range(n):
+        if kind == "elliptical":
+            rr = abs(r.gauss(0, .38)); th = r.random() * 2 * math.pi; c = mix(core_c, arm_c, min(1, rr))
+        else:
+            bulge = r.random() < .22
+            if bulge:
+                rr = abs(r.gauss(0, .1)); th = r.random() * 2 * math.pi
+            else:
+                rr = r.random() ** .9
+                arm = r.randrange(g["arms"])
+                th = (math.log(rr + .05) * g["wind"] * .45 if kind != "barred" else rr * g["wind"]) + arm * 2 * math.pi / g["arms"] + r.gauss(0, .22 + .15 * rr)
+                if kind == "barred" and rr < .3:
+                    th = arm * math.pi + r.gauss(0, .3 - rr * .6); rr *= .9 + .2 * r.random()
+            th += g["spin"]
+            c = core_c if bulge else (blue if r.random() < .35 else mix(core_c, arm_c, min(1, rr * 1.6)))
+        x, y = math.cos(th) * rr * R, math.sin(th) * rr * R * tilt
+        X, Y = int(cx + x * ca - y * sa), int(cy + x * sa + y * ca)
+        if not (0 <= X < w and 0 <= Y < h):
+            continue
+        b = g["fade"] * (.18 + .55 * math.exp(-rr * 3)) * (.5 + r.random())
+        o = px[X, Y]; px[X, Y] = (min(255, o[0] + int(c[0] * b)), min(255, o[1] + int(c[1] * b)), min(255, o[2] + int(c[2] * b)))
+    # bright bulge glow
+    core = Image.new("L", layer.size); cr = R * (.06 if kind != "elliptical" else .12)
+    ImageDraw.Draw(core).ellipse((cx - cr, cy - cr * max(tilt, .5), cx + cr, cy + cr * max(tilt, .5)), fill=int(200 * g["fade"]))
+    core = core.filter(ImageFilter.GaussianBlur(cr * .8 + 1))
+    layer.paste(ImageChops.add(layer, Image.merge("RGB", [core.point(lambda v, m=m: v * m // 255) for m in core_c])), (0, 0))
+
+
 # ---------------------------------------------------------------- renderer
 def render(t, w, h, palette="natural", mode="dark", seed=7, use_backdrop=True):
     """Light mode = the dark sky seen through a pastel 'daylight' veil (screen blend)."""
@@ -122,26 +180,12 @@ def _render_dark(t, w, h, palette, seed, use_backdrop):
     neb = neb.filter(ImageFilter.GaussianBlur(max(sw, sh) / 9)).resize((w, h), Image.BICUBIC)
     img = ImageChops.add(img, neb) if dark else ImageChops.multiply(img, ImageChops.invert(ImageChops.multiply(neb, Image.new("RGB", (w, h), (90, 90, 90)))))
 
-    # 4. spiral galaxy, slowly rotating (1 rev / 30 days)
-    gl = Image.new("RGB", (w // 2, h // 2)); gd = ImageDraw.Draw(gl)
-    grng = random.Random(seed * 31)
-    gx, gy = w / 4 * (0.6 + .8 * grng.random()), h / 4 * (0.5 + .8 * grng.random())
-    R = min(w, h) / 2 * .42; arms = 2 + grng.randrange(3); tilt = .45 + .3 * grng.random()
-    rot = 2 * math.pi * t / (30 * 86400); tilt_a = grng.random() * math.pi
-    ca, sa = math.cos(tilt_a), math.sin(tilt_a)
-    for k in range(int(14000 * min(1.6, scale))):
-        a = grng.randrange(arms); rr = grng.random() ** 1.6
-        th = rr * 4.2 + a * 2 * math.pi / arms + rot + grng.gauss(0, .28 * (1 - rr) + .08)
-        x, y = math.cos(th) * rr * R, math.sin(th) * rr * R * tilt
-        px, py = gx + x * ca - y * sa, gy + x * sa + y * ca
-        c = mix((255, 240, 220), cols[k % 3], min(1, rr * 1.4))
-        b = (1 - rr) * .9 + .25; s = .7 if rr > .2 else 1.3; b *= .55
-        gd.ellipse((px - s, py - s, px + s, py + s), fill=tuple(int(v * b * (1 if dark else .7)) for v in c))
-    core = R * .12; gd.ellipse((gx - core, gy - core * tilt, gx + core, gy + core * tilt), fill=(255, 236, 210))
-    gl = gl.filter(ImageFilter.GaussianBlur(1.4 * scale)).resize((w, h), Image.BILINEAR)
-    glow = gl.filter(ImageFilter.GaussianBlur(10 * scale))
-    gal = ImageChops.add(gl, glow)
-    img = ImageChops.add(img, gal) if dark else ImageChops.subtract(img, ImageChops.multiply(gal, Image.new("RGB", (w, h), (110, 110, 140))))
+    # 4. galaxies – a new one is "born" every 4 h, drifts across the sky for 12 h, then fades out
+    gal = Image.new("RGB", (w, h))
+    for g in galaxies(t, seed):
+        draw_galaxy(gal, g, w, h, cols, scale)
+    glow = gal.resize((max(1, w // 4), max(1, h // 4)), Image.BILINEAR).filter(ImageFilter.GaussianBlur(4 * scale)).resize((w, h), Image.BILINEAR)
+    img = ImageChops.add(img, ImageChops.add(gal, glow))
 
     # 5. stars – rotate around an off-screen celestial pole at the sidereal rate
     sl = Image.new("RGB", (w, h)); sd = ImageDraw.Draw(sl)

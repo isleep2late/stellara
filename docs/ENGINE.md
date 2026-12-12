@@ -11,8 +11,11 @@ the same everywhere and **never loops**: the frame is a pure function of
 * **Proper drift** – each star has a tiny deterministic velocity; positions
   wrap, so the field evolves forever with no repeat period.
 * **Twinkle** – brightness modulated by `sin(t * f_i + phase_i)`.
-* **Galaxy** – a 2–4 arm logarithmic spiral, rotating one revolution every
-  ~30 days, arm density from a hashed noise field.
+* **Galaxies** – every 4 h epoch `e` may spawn a galaxy (75 %), seeded by
+  `hash(e, seed)`: spiral, barred spiral, elliptical or edge-on, with its own size,
+  tilt, arm count, winding and colour. Each lives 12 h, fading in/out and
+  drifting slowly, so 0–3 different galaxies are on screen and the set keeps
+  changing. Drawn as full-resolution particles (no upscaling) to stay crisp.
 * **Events** – each 10-minute window `w = floor(t/600)` is hashed; ~8 % of
   windows contain a meteor, ~0.5 % a comet. Deterministic, so all devices agree.
 * **Nebula clouds** – a few soft gaussian blobs whose centres follow slow

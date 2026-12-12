@@ -27,6 +27,52 @@ enum GalaxyRenderer {
         return UIColor(red: r1 + (r2 - r1) * f, green: g1 + (g2 - g1) * f, blue: b1 + (b2 - b1) * f, alpha: 1)
     }
 
+    static func hash01(_ xs: Int64...) -> Double { // FNV-1a, matches stellara.py
+        var h: UInt64 = 2166136261
+        for x in xs { for k in 0..<4 { h = ((h ^ (UInt64(bitPattern: x) >> (8 * UInt64(k)) & 0xFF)) &* 16777619) & 0xFFFFFFFF } }
+        return Double(h) / 4294967296.0
+    }
+
+    struct Gal { var seed: UInt64, x, y, size: Double, kind, arms: Int, tilt, angle, wind: Double, hue: Int, spin, fade: Double }
+
+    static func galaxies(_ t: Double, _ seed: UInt64) -> [Gal] {
+        let ep = 4 * 3600.0, e0 = Int64(floor(t / ep)), kinds = [0, 0, 1, 2, 3, 0]; var out: [Gal] = []
+        for e in (e0 - 2)...e0 {
+            func h(_ k: Int64) -> Double { hash01(e, Int64(seed), k) }
+            if h(0) < 0.25 { continue }
+            let age = (t - Double(e) * ep) / (ep * 3), fade = min(1, age * 6, (1 - age) * 6)
+            let ang = h(3) * 2 * .pi, drift = 0.06 + 0.1 * h(4)
+            out.append(Gal(seed: UInt64(h(5) * 2147483648), x: 0.15 + 0.7 * h(1) + cos(ang) * drift * (age - 0.5), y: 0.2 + 0.6 * h(2) + sin(ang) * drift * (age - 0.5),
+                           size: 0.12 + 0.33 * pow(h(6), 1.5), kind: kinds[Int(h(7) * 6)], arms: 2 + Int(h(8) * 3), tilt: 0.3 + 0.65 * h(9), angle: h(10) * .pi,
+                           wind: 3 + 2.5 * h(11), hue: Int(h(12) * 3), spin: (h(13) < 0.5 ? 1 : -1) * 2 * .pi * t / ((20 + 30 * h(14)) * 86400), fade: fade))
+        }
+        return out.sorted { $0.size < $1.size }
+    }
+
+    static func drawGalaxy(_ g: CGContext, _ gal: Gal, _ w: CGFloat, _ h: CGFloat, _ c: [UIColor], _ scale: CGFloat) {
+        var r = RNG(s: gal.seed); let R = min(w, h) * gal.size / 2, cx = gal.x * w, cy = gal.y * h
+        let tilt = gal.kind == 3 ? 0.12 : gal.tilt, ca = cos(gal.angle), sa = sin(gal.angle)
+        let core = UIColor(red: 1, green: 0.93, blue: 0.84, alpha: 1), arm = mix(c[gal.hue], .white, 0.25)
+        let blue = mix(c[(gal.hue + 1) % 3], UIColor(red: 0.75, green: 0.84, blue: 1, alpha: 1), 0.4), px = max(1, scale)
+        for _ in 0..<(Int(R * R * 0.5) + 1500) {
+            var rr: Double, th: Double, col: UIColor
+            if gal.kind == 2 { rr = abs(r.gauss() * 0.38); th = r.next() * 2 * .pi; col = mix(core, arm, min(1, rr)) }
+            else if r.next() < 0.22 { rr = abs(r.gauss() * 0.1); th = r.next() * 2 * .pi + gal.spin; col = core }
+            else {
+                rr = pow(r.next(), 0.9); let a = Double(Int(r.next() * Double(gal.arms)))
+                th = (gal.kind != 1 ? log(rr + 0.05) * gal.wind * 0.45 : rr * gal.wind) + a * 2 * .pi / Double(gal.arms) + r.gauss() * (0.22 + 0.15 * rr)
+                if gal.kind == 1 && rr < 0.3 { th = a * .pi + r.gauss() * (0.3 - rr * 0.6); rr *= 0.9 + 0.2 * r.next() }
+                th += gal.spin; col = r.next() < 0.35 ? blue : mix(core, arm, min(1, rr * 1.6))
+            }
+            let x = cos(th) * rr * R, y = sin(th) * rr * R * tilt
+            g.setFillColor(col.withAlphaComponent(gal.fade * (0.18 + 0.55 * exp(-rr * 3)) * (0.5 + r.next())).cgColor)
+            g.fill(CGRect(x: cx + x * ca - y * sa, y: cy + x * sa + y * ca, width: px, height: px))
+        }
+        let cr = R * (gal.kind == 2 ? 0.25 : 0.14)
+        let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [core.withAlphaComponent(gal.fade).cgColor, UIColor.clear.cgColor] as CFArray, locations: nil)!
+        g.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: cr, options: [])
+    }
+
     static func render(time t: Double, size: CGSize, palette: String, light: Bool, seed: UInt64 = 7) -> UIImage {
         let c = (palettes[palette] ?? palettes["natural"]!).map(hex)
         let w = size.width, h = size.height, diag = hypot(w, h), scale = diag / 2203
@@ -55,21 +101,8 @@ enum GalaxyRenderer {
                 let grad = CGGradient(colorsSpace: cs, colors: [col.cgColor, UIColor.black.cgColor] as CFArray, locations: nil)!
                 g.drawRadialGradient(grad, startCenter: CGPoint(x: cx, y: cy), startRadius: 0, endCenter: CGPoint(x: cx, y: cy), endRadius: rad, options: [])
             }
-            // galaxy
-            var gr = RNG(s: seed &* 31)
-            let gx = w / 2 * (0.6 + 0.8 * gr.next()), gy = h / 2 * (0.5 + 0.8 * gr.next())
-            let R = min(w, h) * 0.42, arms = 2 + Int(gr.next() * 3), tilt = 0.45 + 0.3 * gr.next()
-            let rot = 2 * .pi * t / (30 * 86400), ta = gr.next() * .pi, ca = cos(ta), sa = sin(ta)
-            for k in 0..<Int(9000 * min(1.6, scale)) {
-                let a = Double(Int(gr.next() * Double(arms))), rr = pow(gr.next(), 1.6)
-                let th = rr * 4.2 + a * 2 * .pi / Double(arms) + rot + gr.gauss() * (0.28 * (1 - rr) + 0.08)
-                let x = cos(th) * rr * R, y = sin(th) * rr * R * tilt
-                let b = min(1, ((1 - rr) * 0.9 + 0.25) * 0.55), s = (rr > 0.2 ? 1.4 : 2.6) * scale
-                g.setFillColor(mix(UIColor(red: 1, green: 0.94, blue: 0.86, alpha: 1), c[k % 3], min(1, rr * 1.4)).withAlphaComponent(b).cgColor)
-                g.fillEllipse(in: CGRect(x: gx + x * ca - y * sa - s, y: gy + x * sa + y * ca - s, width: 2 * s, height: 2 * s))
-            }
-            let core = CGGradient(colorsSpace: cs, colors: [UIColor(red: 1, green: 0.93, blue: 0.82, alpha: 1).cgColor, UIColor.black.cgColor] as CFArray, locations: nil)!
-            g.drawRadialGradient(core, startCenter: CGPoint(x: gx, y: gy), startRadius: 0, endCenter: CGPoint(x: gx, y: gy), endRadius: R * 0.25, options: [])
+            // galaxies: one born every 4 h, drifting for 12 h (same schedule as desktop)
+            for gal in galaxies(t, seed) { drawGalaxy(g, gal, w, h, c, scale) }
             // stars rotating around the celestial pole
             let ang = 2 * .pi * t.truncatingRemainder(dividingBy: 86164.0905) / 86164.0905 * 0.25
             let px = w * 1.15, py = -h * 0.35, span = diag * 2.4
