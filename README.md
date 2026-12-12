@@ -14,15 +14,20 @@ A living galaxy for **Linux, Windows, macOS, Android and iPhone/iPad** that:
 > **Image rights:** NASA imagery is generally not copyrighted. Some Hubble images are co-credited to ESA, which licenses them under CC BY 4.0, so keep the credits file with the app. To re-download or change the bundled set, run `python3 tools_fetch_photos.py`.
 
 ## Desktop (Linux / Windows / macOS)
+**Linux (X11) – real animation:** `desktop/live.py` draws the sky on the GPU in a desktop-layer window. Stars drift continuously in three parallax layers and the sky slowly turns. Real galaxy photos glide across the sky over about 4.5 hours, spinning as they go, and new ones drift in from the edge rather than swapping in. Meteors streak by now and then. It runs at 30 fps on AC, 10 fps on battery, and 0 while the screen is locked, using about 2 % of one CPU core plus a light GPU load.
+```bash
+python3 desktop/live.py
+```
+**Windows, macOS, Wayland – still frames:** `desktop/stellara.py` renders a new still every 20 s (5 min on battery) and sets it as the wallpaper.
 ```bash
 pip install pillow
 python3 desktop/stellara.py --palette pink --mode dark      # runs forever
 python3 desktop/stellara.py --once                           # single update
 ```
-Settings are saved in `~/.stellara/config.json` (`palette`, `mode`, `interval_sec`, `battery_interval_sec`).
+Settings are saved in `~/.stellara/config.json` (`palette`, `mode`, `fps_ac`, `fps_battery`, `interval_sec`, `battery_interval_sec`). Change the colour with `python3 desktop/stellara.py --palette violet --once`; live mode picks the change up within 15 s.
 
 Start it automatically:
-* **Linux** (GNOME, KDE, XFCE, feh/swaybg): copy `desktop/autostart/stellara.desktop` to `~/.config/autostart/` (fix the path).
+* **Linux**: copy `desktop/autostart/stellara.desktop` to `~/.config/autostart/` (it expects the repo at `~/stellara`). It runs live mode on X11 and still frames on Wayland.
 * **macOS**: edit the path in `desktop/autostart/com.stellara.plist`, copy it to `~/Library/LaunchAgents/`, then `launchctl load ~/Library/LaunchAgents/com.stellara.plist`.
 * **Windows**: `powershell -ExecutionPolicy Bypass -File desktop\autostart\install-windows.ps1`.
 
