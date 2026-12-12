@@ -1,0 +1,17 @@
+{
+  "red":      ["#ff3b4e", "#ff7a59", "#b3122e"],
+  "orange":   ["#ff8c2b", "#ffb357", "#d4520f"],
+  "yellow":   ["#ffd84a", "#fff1a8", "#e0a800"],
+  "green":    ["#3ddc84", "#9bffc6", "#11805a"],
+  "blue":     ["#3d7bff", "#8fb8ff", "#1b2fa8"],
+  "indigo":   ["#5b4bff", "#9a8cff", "#2a1c8f"],
+  "violet":   ["#a64dff", "#d9a3ff", "#6a1ab3"],
+  "pink":     ["#ff5fa8", "#ffb3d6", "#c2187a"],
+  "teal":     ["#22d3c5", "#a0fff4", "#0b7a72"],
+  "gold":     ["#f5c451", "#ffe7a8", "#b07a12"],
+  "rose-gold":["#f0a08a", "#ffd6c7", "#b55e4a"],
+  "aurora":   ["#3ddc84", "#22d3c5", "#a64dff"],
+  "sunset":   ["#ff5fa8", "#ff8c2b", "#5b4bff"],
+  "ice":      ["#bfe9ff", "#ffffff", "#6fa8dc"],
+  "natural":  ["#ffffff", "#ffd2a1", "#a8c8ff"]
+}

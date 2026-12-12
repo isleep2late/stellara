@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Stellara
+Exec=sh -c 'nice -n 19 python3 "$HOME/stellara/desktop/stellara.py"'
+X-GNOME-Autostart-enabled=true
