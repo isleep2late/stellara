@@ -222,7 +222,10 @@ def set_wallpaper(path):
         subprocess.run(["osascript", "-e", f'tell application "System Events" to tell every desktop to set picture to "{p}"']); return
     de = (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower()
     uri = "file://" + p
-    if "gnome" in de or "unity" in de or "budgie" in de or "cinnamon" in de:
+    if "cinnamon" in de:
+        subprocess.run(["gsettings", "set", "org.cinnamon.desktop.background", "picture-uri", uri])
+        subprocess.run(["gsettings", "set", "org.cinnamon.desktop.background", "picture-options", "zoom"])
+    elif "gnome" in de or "unity" in de or "budgie" in de:
         for key in ("picture-uri", "picture-uri-dark"):
             subprocess.run(["gsettings", "set", "org.gnome.desktop.background", key, uri], stderr=subprocess.DEVNULL)
     elif "kde" in de:
