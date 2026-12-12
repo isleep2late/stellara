@@ -7,9 +7,18 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 
-// Bundle the shared real-galaxy photos (repo /photos) into assets/photos at build time.
-val copyPhotos by tasks.registering(Copy::class) {
-    from(rootProject.file("../photos")); into(layout.buildDirectory.dir("sharedAssets/photos"))
+// Bundle the shared real-galaxy photos (repo /photos) into the APK as assets/photos.
+abstract class CopyPhotos : DefaultTask() {
+    @get:InputDirectory abstract val source: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @TaskAction fun copy() {
+        val out = outputDir.get().asFile.resolve("photos")
+        out.deleteRecursively(); source.get().asFile.copyRecursively(out, overwrite = true)
+    }
 }
-android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("sharedAssets"))
-tasks.named("preBuild") { dependsOn(copyPhotos) }
+val copyPhotos = tasks.register<CopyPhotos>("copyPhotos") {
+    source.set(rootProject.layout.projectDirectory.dir("../photos"))
+}
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(copyPhotos, CopyPhotos::outputDir) }
+}
