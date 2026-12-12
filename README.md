@@ -14,7 +14,14 @@ A living galaxy for **Linux, Windows, macOS, Android and iPhone/iPad** that:
 > **Image rights:** NASA imagery is generally not copyrighted. Some Hubble images are co-credited to ESA, which licenses them under CC BY 4.0, so keep the credits file with the app. To re-download or change the bundled set, run `python3 tools_fetch_photos.py`.
 
 ## Desktop (Linux / Windows / macOS)
-**Linux (X11) – real animation:** `desktop/live.py` draws the sky on the GPU in a desktop-layer window. Stars drift continuously in three parallax layers and the sky slowly turns. Real galaxy photos glide across the sky over about 4.5 hours, spinning as they go, and new ones drift in from the edge rather than swapping in. Meteors streak by now and then. It runs at 30 fps on AC, 10 fps on battery, and 0 while the screen is locked, using about 2 % of one CPU core plus a light GPU load.
+**Linux Mint / Cinnamon – real animation (recommended):** a Cinnamon extension draws the animation inside Cinnamon's own wallpaper layer, so desktop icons and windows always stay on top.
+```bash
+ln -sfn ~/stellara/desktop/cinnamon/stellara@stellara ~/.local/share/cinnamon/extensions/
+python3 ~/stellara/desktop/stellara.py --prepare-live     # pre-crop the galaxy photos for the GPU
+```
+Then enable **Stellara Live Wallpaper** in *System Settings → Extensions*. It runs at 30 fps on AC, 10 fps on battery, 1 fps while a maximized or fullscreen window covers the desktop, and 0 while the screen is locked.
+
+**Other Linux desktops on X11 (GNOME on Xorg, XFCE, MATE…) – real animation:** `desktop/live.py` draws the sky on the GPU in a desktop-layer window. Stars drift continuously in three parallax layers and the sky slowly turns. Real galaxy photos glide across the sky over about 4.5 hours, spinning as they go, and new ones drift in from the edge rather than swapping in. Meteors streak by now and then. It runs at 30 fps on AC, 10 fps on battery, and 0 while the screen is locked, using about 2 % of one CPU core plus a light GPU load.
 ```bash
 python3 desktop/live.py
 ```

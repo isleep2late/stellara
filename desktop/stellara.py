@@ -82,6 +82,29 @@ PHOTO_SPIN = 40 * 60     # one full turn every 40 min ≈ 3° per 20 s update �
 _photo_cache = {}
 
 
+def prepare_live(fetch=True):
+    """For the Cinnamon extension: fetch new photos (if online), then write square, galaxy-centred,
+    true-black copies to ~/.stellara/live/ that the GPU can use directly."""
+    if fetch:
+        refresh_cache()
+    out = CACHE / "live"; out.mkdir(parents=True, exist_ok=True)
+    want = set()
+    for path in photo_pool():
+        dest = out / (path.stem + ".jpg"); want.add(dest.name)
+        if dest.exists():
+            continue
+        try:
+            im, (fx, fy) = _load(path)
+            side = max(im.size); sq = Image.new("RGB", (side, side))
+            sq.paste(im, (int(side / 2 - fx * im.width), int(side / 2 - fy * im.height)))
+            sq.resize((min(side, 2048),) * 2, Image.LANCZOS).save(dest, quality=92)
+        except Exception:
+            pass
+    for f in out.glob("*.jpg"):
+        if f.name not in want:
+            f.unlink(missing_ok=True)
+
+
 def photo_pool():
     return sorted(BUNDLED.glob("*.jpg")) + sorted((CACHE / "photos").glob("*.jpg"))
 
@@ -397,8 +420,11 @@ def main():
     ap.add_argument("--palette", choices=sorted(PALETTES)); ap.add_argument("--mode", choices=["dark", "light", "auto"])
     ap.add_argument("--once", action="store_true"); ap.add_argument("--render"); ap.add_argument("--time", type=float)
     ap.add_argument("--width", type=int); ap.add_argument("--height", type=int); ap.add_argument("--no-net", action="store_true")
+    ap.add_argument("--prepare-live", action="store_true", help="fetch + pre-crop photos for the Cinnamon live extension, then exit")
     a = ap.parse_args()
     cfg = load_cfg()
+    if a.prepare_live:
+        prepare_live(fetch=not a.no_net); return
     for k in ("palette", "mode"):
         if getattr(a, k):
             cfg[k] = getattr(a, k)

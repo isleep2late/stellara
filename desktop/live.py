@@ -277,6 +277,15 @@ class Wallpaper:
 
 
 def main():
+    import os
+    if "cinnamon" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower():
+        # Cinnamon keeps desktop icons in their own bottom window, which a desktop-type window would cover.
+        # Use the Cinnamon extension instead – it draws inside Cinnamon's own background layer.
+        print("On Cinnamon, use the Stellara extension instead:\n"
+              "  ln -sfn ~/stellara/desktop/cinnamon/stellara@stellara ~/.local/share/cinnamon/extensions/\n"
+              "  then enable 'Stellara Live Wallpaper' in System Settings > Extensions.")
+        return
+    GLib.set_prgname("stellara"); Gdk.set_program_class("stellara")
     disp = Gdk.Display.get_default()
     walls = [Wallpaper(disp.get_monitor(i)) for i in range(disp.get_n_monitors())]
     # fetch new photos in the background every 6 h (no-op offline)

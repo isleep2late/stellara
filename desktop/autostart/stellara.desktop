@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=Stellara
-Comment=Animated galaxy wallpaper (GPU live mode on X11, still frames elsewhere)
-Exec=sh -c 'cd "$HOME/stellara/desktop" && if [ "$XDG_SESSION_TYPE" = "x11" ]; then exec nice -n 10 python3 live.py; else exec nice -n 19 python3 stellara.py; fi'
+Comment=Animated galaxy wallpaper (Cinnamon: handled by the Stellara extension; other X11 desktops: GPU live mode; Wayland: still frames)
+Exec=sh -c 'cd "$HOME/stellara/desktop" && case "$XDG_CURRENT_DESKTOP" in *Cinnamon*) exec nice -n 19 python3 stellara.py --prepare-live ;; esac; if [ "$XDG_SESSION_TYPE" = "x11" ]; then exec nice -n 10 python3 live.py; else exec nice -n 19 python3 stellara.py; fi'
 X-GNOME-Autostart-enabled=true

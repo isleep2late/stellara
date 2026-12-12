@@ -1,0 +1,7 @@
+{
+  "uuid": "stellara@stellara",
+  "name": "Stellara Live Wallpaper",
+  "description": "Animated galaxy wallpaper drawn in Cinnamon's background layer: drifting stars, real NASA galaxy photos gliding and spinning, meteors. GPU-rendered, 30 fps on AC, 10 on battery, paused while locked. Desktop icons stay on top.",
+  "cinnamon-version": ["5.0", "5.2", "5.4", "5.6", "5.8", "6.0", "6.2", "6.4", "6.6"],
+  "url": "https://github.com/isleep2late/stellara"
+}
